@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import ProteusKit
 
 /// Why the wave is (or is not) allowed to move right now.
@@ -21,6 +22,86 @@ private final class PowerWatcher: ObservableObject {
 
     deinit {
         if let token { NotificationCenter.default.removeObserver(token) }
+    }
+}
+
+/// The one clock every wave reads: one origin, one pause state, so every
+/// screen shows the same pattern at the same phase, and pushing a screen or
+/// switching a tab neither restarts nor shifts it.
+final class WaveClock {
+    static let shared = WaveClock()
+
+    private let lock = NSLock()
+    private var origin = Date()
+    private var pausedAt: Date?
+    private var holders: Set<String> = []
+
+    /// A screen that wants the wave still (a streaming chat) holds it; the
+    /// first holder pauses the clock, the last release resumes it without a jump.
+    func setFrozen(_ holder: String, _ frozen: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        if frozen {
+            holders.insert(holder)
+            if pausedAt == nil { pausedAt = Date() }
+        } else {
+            holders.remove(holder)
+            if holders.isEmpty, let at = pausedAt {
+                origin = origin.addingTimeInterval(Date().timeIntervalSince(at))
+                pausedAt = nil
+            }
+        }
+    }
+
+    func time(at date: Date) -> Float {
+        lock.lock(); defer { lock.unlock() }
+        return Float(max(0, (pausedAt ?? date).timeIntervalSince(origin)))
+    }
+}
+
+/// Which wave animates. Every tab and pushed screen keeps its own backdrop view
+/// (a tab controller and a navigation container paint opaque pages over
+/// anything behind them, D55), but only ONE may run: the one on top, the most
+/// recently shown. The others draw their frame and stop, so exactly one
+/// animation is live however many screens are alive. `WAVE_INSTANCES_MAX`
+/// (live) and `WAVE_VIEWS_MAX` (alive) prove it in CI.
+final class WaveArbiter: ObservableObject {
+    static let shared = WaveArbiter()
+
+    @Published private(set) var activeId: String?
+    private var shown: [String] = []
+    private var views = Set<String>()
+    private var live = Set<String>()
+    private(set) var maxLive = 0
+    private(set) var maxViews = 0
+
+    func appeared(_ id: String) {
+        shown.removeAll { $0 == id }
+        shown.append(id)
+        views.insert(id)
+        maxViews = max(maxViews, views.count)
+        activeId = id
+    }
+
+    func disappeared(_ id: String) {
+        shown.removeAll { $0 == id }
+        views.remove(id)
+        live.remove(id)
+        activeId = shown.last
+    }
+
+    /// An instance reports whether its TimelineView is actually ticking.
+    func report(_ id: String, live isLive: Bool) {
+        if isLive { live.insert(id) } else { live.remove(id) }
+        maxLive = max(maxLive, live.count)
+    }
+
+    func writeReport() {
+        let text = "WAVE_INSTANCES_MAX=\(maxLive)\nWAVE_VIEWS_MAX=\(maxViews)\n"
+        print(text)
+        NSLog("WAVE_INSTANCES_MAX=\(maxLive) WAVE_VIEWS_MAX=\(maxViews)")
+        if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            try? text.write(to: documents.appendingPathComponent("wave.txt"), atomically: true, encoding: .utf8)
+        }
     }
 }
 
@@ -61,8 +142,9 @@ struct WaveBackground: View {
     @Environment(\.waveFrozen) private var frozen
     @StateObject private var power = PowerWatcher()
 
-    @State private var start = Date()
     @State private var onScreen = true
+    @State private var holder = UUID().uuidString
+    @ObservedObject private var arbiter = WaveArbiter.shared
 
     private var mode: PaletteMode {
         palette.mode(dark: colorScheme == .dark)
@@ -71,16 +153,20 @@ struct WaveBackground: View {
     var body: some View {
         // The CI stall check measures the transcript, not the simulator's
         // software renderer drawing a full-screen shader: it holds still.
-        let paused = !animated || Self.stallDemo || reduceMotion || power.lowPower || frozen
+        let paused = arbiter.activeId != holder || !animated || Self.stallDemo || reduceMotion || power.lowPower || frozen
             || !onScreen || scenePhase != .active
-        GeometryReader { proxy in
+        // Always drawn at the screen's size, whatever the container: a pushed
+        // page must show the same pattern, not a rescaled one.
+        let canvas = UIScreen.main.bounds.size
+        GeometryReader { _ in
             TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: paused)) { context in
-                let time = Float(max(0, context.date.timeIntervalSince(start)))
+                let time = WaveClock.shared.time(at: context.date)
                 let waves = mode.waves
                 Rectangle()
                     .fill(Color.white)
+                    .frame(width: canvas.width, height: canvas.height)
                     .colorEffect(ShaderLibrary.waveDither(
-                        .float2(Float(proxy.size.width), Float(proxy.size.height)),
+                        .float2(Float(canvas.width), Float(canvas.height)),
                         .float(time),
                         .float(Float(min(1, max(0, intensity)))),
                         .float3(Float(waves[0].r), Float(waves[0].g), Float(waves[0].b)),
@@ -94,8 +180,23 @@ struct WaveBackground: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onAppear { onScreen = true }
-        .onDisappear { onScreen = false }
+        .onAppear {
+            onScreen = true
+            arbiter.appeared(holder)
+            WaveClock.shared.setFrozen(holder, frozen)
+        }
+        .onChange(of: paused) { _, value in
+            arbiter.report(holder, live: !value)
+        }
+        .onChange(of: frozen) { _, value in
+            WaveClock.shared.setFrozen(holder, value)
+        }
+        .onDisappear {
+            onScreen = false
+            arbiter.disappeared(holder)
+            // A hidden wave must not keep the shared clock paused.
+            WaveClock.shared.setFrozen(holder, false)
+        }
     }
 }
 

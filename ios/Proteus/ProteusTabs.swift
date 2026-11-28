@@ -49,6 +49,20 @@ struct ProteusRootView: View {
         .toolbarBackground(theme.chrome, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
         .onAppear { routeDemoTab() }
+        .task {
+            // CI wave check (`-ProteusDemoScreen=wavecheck`): visit every tab,
+            // push a chat, open the Inspector, then report how many waves ever
+            // ran at once.
+            guard app.isDemo, app.demoScreen == "wavecheck" else { return }
+            for next in [ProteusTab.terminals, .files, .settings, .chats] {
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                tab = next
+            }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            app.pendingOpenChatId = "demo-1"
+            try? await Task.sleep(nanoseconds: 7_000_000_000)
+            WaveArbiter.shared.writeReport()
+        }
         .onChange(of: app.pendingOpenChatId) { _, id in
             // A tapped notification always lands on the chat, whichever tab
             // happened to be open.

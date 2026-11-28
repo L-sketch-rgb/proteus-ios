@@ -273,6 +273,10 @@ struct ChatView: View {
                 // v18 §3.5a: this chat counts as seen while it is open.
                 app.markSeen(chat.id)
             }
+            if app.isDemo, app.demoScreen == "wavecheck" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { showInspector = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { showInspector = false }
+            }
             if app.isDemo, app.demoScreen == "agents", !didOpenDemoAgents {
                 didOpenDemoAgents = true
                 DispatchQueue.main.async {

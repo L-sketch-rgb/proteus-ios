@@ -132,6 +132,8 @@ final class ChatSessionModel: ObservableObject, Identifiable {
     /// only 40 items.
     func prependFromBacklog() {
         guard !backlog.isEmpty else { return }
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        defer { StallWatchdog.shared.mark("backfill chunk main-thread model work \((DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000) ms, rows \(chat.entryCount)") }
         let take = min(AppModel.historyChunkSize, backlog.count)
         let page = Array(backlog.suffix(take))
         backlog.removeLast(take)
