@@ -70,7 +70,6 @@ final class WaveArbiter: ObservableObject {
     @Published private(set) var activeId: String?
     private var shown: [String] = []
     private var views = Set<String>()
-    private var live = Set<String>()
     private(set) var maxLive = 0
     private(set) var maxViews = 0
 
@@ -85,14 +84,20 @@ final class WaveArbiter: ObservableObject {
     func disappeared(_ id: String) {
         shown.removeAll { $0 == id }
         views.remove(id)
-        live.remove(id)
+        lastTick[id] = nil
         activeId = shown.last
     }
 
-    /// An instance reports whether its TimelineView is actually ticking.
-    func report(_ id: String, live isLive: Bool) {
-        if isLive { live.insert(id) } else { live.remove(id) }
-        maxLive = max(maxLive, live.count)
+    private var lastTick: [String: UInt64] = [:]
+
+    /// Called from inside an animating TimelineView's draw. Two instances
+    /// drawing within 30 ms of each other (less than a 12 fps frame) are
+    /// live at the same time.
+    func tick(_ id: String) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        lastTick[id] = now
+        let concurrent = lastTick.values.filter { now - $0 < 30_000_000 }.count
+        maxLive = max(maxLive, concurrent)
     }
 
     func writeReport() {
@@ -160,6 +165,7 @@ struct WaveBackground: View {
         let canvas = UIScreen.main.bounds.size
         GeometryReader { _ in
             TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: paused)) { context in
+                let _ = paused ? () : WaveArbiter.shared.tick(holder)
                 let time = WaveClock.shared.time(at: context.date)
                 let waves = mode.waves
                 Rectangle()
@@ -186,7 +192,7 @@ struct WaveBackground: View {
             WaveClock.shared.setFrozen(holder, frozen)
         }
         .onChange(of: paused) { _, value in
-            arbiter.report(holder, live: !value)
+            _ = value
         }
         .onChange(of: frozen) { _, value in
             WaveClock.shared.setFrozen(holder, value)
