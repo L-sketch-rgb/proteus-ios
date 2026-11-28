@@ -260,10 +260,20 @@ public final class ChatStore {
             let parent = item.data["parent"]?.stringValue ?? ""
             applyItem(kind: item.kind, data: item.data, live: false, parent: parent, ts: item.ts, seq: 0)
         }
-        entries.append(contentsOf: saved)
+        let older = entries
+        entries = older + saved
         assistantTurnStarted = savedTurns
         historyOffset = max(0, offset)
-        rebuildRows()
+        // Only the older page is grouped again; the rows already held stay as
+        // they are. A tool run that straddles the seam needs the full rebuild.
+        let seam = older.last.map(Self.isGroupable) == true && saved.first.map(Self.isGroupable) == true
+        if seam || rows.isEmpty {
+            rebuildRows()
+        } else {
+            let olderRows = groupedRows(older)
+            rows = olderRows + rows
+            visibleRows = Self.visible(olderRows) + visibleRows
+        }
         onChange?()
     }
 
@@ -371,20 +381,33 @@ public final class ChatStore {
     }
 
     private func rebuildRows() {
+        let out = groupedRows(entries)
+        rows = out
+        visibleRows = Self.visible(out)
+    }
+
+    private static func visible(_ rows: [ChatRow]) -> [ChatRow] {
+        rows.filter { row in
+            !(row.kind == .tool && !row.groupId.isEmpty && !row.groupExpanded)
+        }
+    }
+
+    /// Groups runs of 2+ tool cards under a header (the display rows for `source`).
+    private func groupedRows(_ source: [ChatRow]) -> [ChatRow] {
         var out: [ChatRow] = []
         var index = 0
-        while index < entries.count {
-            guard Self.isGroupable(entries[index]) else {
-                out.append(entries[index])
+        while index < source.count {
+            guard Self.isGroupable(source[index]) else {
+                out.append(source[index])
                 index += 1
                 continue
             }
             var end = index + 1
-            while end < entries.count && Self.isGroupable(entries[end]) {
+            while end < source.count && Self.isGroupable(source[end]) {
                 end += 1
             }
             if end - index >= 2 {
-                let children = Array(entries[index..<end])
+                let children = Array(source[index..<end])
                 out.append(makeGroup(children: children))
                 let groupId = out[out.count - 1].groupId
                 let expanded = out[out.count - 1].groupExpanded
@@ -394,14 +417,11 @@ public final class ChatStore {
                     out.append(child)
                 }
             } else {
-                out.append(entries[index])
+                out.append(source[index])
             }
             index = end
         }
-        rows = out
-        visibleRows = out.filter { row in
-            !(row.kind == .tool && !row.groupId.isEmpty && !row.groupExpanded)
-        }
+        return out
     }
 
     private func makeGroup(children: [ChatRow]) -> ChatRow {

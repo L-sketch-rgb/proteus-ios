@@ -264,6 +264,7 @@ struct ChatView: View {
             Text("“\(session.title)” and its transcript are removed from the hub.")
         }
         .onAppear {
+            StallWatchdog.shared.mark("chat view appeared")
             app.attach(chat)
             if chat.isDraft {
                 app.errorText = nil

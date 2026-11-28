@@ -747,7 +747,7 @@ final class AppModel: ObservableObject {
     /// Backfill chunk: older rows fetched one chunk at a time after first paint.
     static let historyChunkSize = 20
     /// The backfill stops here; older rows come only when the user scrolls up.
-    static let backfillRowLimit = 400
+    static let backfillRowLimit = 160
 
     // MARK: - New-chat drafts
 
@@ -1866,7 +1866,7 @@ final class AppModel: ObservableObject {
         StallWatchdog.shared.phase = "open-chat"
         open()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: .utility).async {
                 let started = DispatchTime.now().uptimeNanoseconds
                 guard let message = try? ServerMessage.decode(data), case .history(let frame) = message else { return }
                 let ms = (DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
