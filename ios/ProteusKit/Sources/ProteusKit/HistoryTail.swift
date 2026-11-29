@@ -6,7 +6,7 @@ import Foundation
 /// opening a chat costs the same on either hub.
 public enum HistoryTail {
     /// Rows folded for the first screen.
-    public static let initialKeep = 16
+    public static let initialKeep = 10
 
     /// At most this many older items stay in memory as a backlog. A phone
     /// holds a bounded window of a chat, not a 4000-item transcript.

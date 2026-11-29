@@ -743,9 +743,9 @@ final class AppModel: ObservableObject {
 
     /// The first page is small so a chat opens at once; the rest pages in when
     /// the user scrolls up.
-    static let historyPageSize = 16
+    static let historyPageSize = 10
     /// Backfill chunk: older rows fetched one chunk at a time after first paint.
-    static let historyChunkSize = 20
+    static let historyChunkSize = 8
     /// The backfill stops here; older rows come only when the user scrolls up.
     static let backfillRowLimit = 160
 
@@ -853,7 +853,7 @@ final class AppModel: ObservableObject {
         guard backfillAllowed(chat), !backfillScheduled.contains(chat.id) else { return }
         backfillScheduled.insert(chat.id)
         let id = chat.id
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak chat] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak chat] in
             guard let self else { return }
             self.backfillScheduled.remove(id)
             guard let chat, self.backfillAllowed(chat) else { return }
